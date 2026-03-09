@@ -83,3 +83,10 @@ jspm_packages/
 # Temporary folders
 tmp/
 temp/
+
+# Prisma generated
+/generated/prisma
+
+# Uploads and generated clips (user data)
+uploads/
+public/clips/

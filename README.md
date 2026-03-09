@@ -4,46 +4,59 @@ AI-powered platform that transforms long-form videos into engaging short-form co
 
 ## Features
 
-- **Smart Video Analysis**: AI analyzes emotions, engagement patterns, and key moments
-- **Automatic Clip Generation**: Creates optimized short clips from long videos
-- **Multi-Platform Export**: Formats for TikTok, Instagram Reels, YouTube Shorts
-- **Real-time Processing**: Fast cloud-powered video processing
-- **Customizable Output**: Manual editing tools and branding options
+- **Smart Video Analysis**: AI analyzes emotions, engagement patterns, and key moments using OpenAI GPT-4o Vision
+- **Speech-to-Text**: Automatic transcription via OpenAI Whisper
+- **Automatic Clip Generation**: FFmpeg-powered clip extraction with platform-specific formatting
+- **Multi-Platform Export**: Optimized formats for TikTok (9:16), Instagram Reels (9:16), YouTube Shorts (16:9)
+- **Real-time Processing**: Progress tracking with live status updates
+- **Dashboard**: View and manage all generated clips
+- **Database Persistence**: PostgreSQL via Prisma (with in-memory fallback)
 
 ## Tech Stack
 
 - **Frontend**: Next.js 14 + TypeScript + Tailwind CSS
-- **Backend**: Node.js + Express APIs
-- **AI/ML**: OpenAI GPT-4 Vision, Whisper for transcription
-- **Video Processing**: FFmpeg for video manipulation
-- **Database**: PostgreSQL (future implementation)
-- **Storage**: Local storage (development) / AWS S3 (production)
+- **Backend**: Next.js API Routes
+- **AI/ML**: OpenAI GPT-4o Vision (frame analysis), GPT-4o-mini (engagement analysis), Whisper (transcription)
+- **Video Processing**: FFmpeg (metadata, frames, clip generation, format conversion)
+- **Database**: PostgreSQL + Prisma ORM
+- **Storage**: Local filesystem (development) / AWS S3 (production-ready)
 
 ## Prerequisites
 
-- Node.js 18+ 
-- FFmpeg installed locally
-- OpenAI API key (for AI analysis)
+- Node.js 18+
+- FFmpeg installed locally (for video processing features)
+- OpenAI API key (for AI-powered analysis)
+- PostgreSQL database (optional - app works with in-memory storage)
 
 ## Quick Start
 
-1. **Clone and install dependencies**:
+1. **Install dependencies**:
 ```bash
 npm install
 ```
 
 2. **Set up environment variables**:
 ```bash
-cp .env.example .env.local
-# Edit .env.local with your API keys
+cp .env.example .env
+# Edit .env with your API keys
 ```
 
-3. **Run the development server**:
+3. **Generate Prisma client**:
+```bash
+npx prisma generate
+```
+
+4. **Set up database** (optional):
+```bash
+npx prisma db push
+```
+
+5. **Run the development server**:
 ```bash
 npm run dev
 ```
 
-4. **Open in browser**:
+6. **Open in browser**:
 ```
 http://localhost:3000
 ```
@@ -51,78 +64,85 @@ http://localhost:3000
 ## Project Structure
 
 ```
-├── app/                    # Next.js 13+ app directory
-│   ├── api/               # API routes
-│   │   ├── upload/        # File upload endpoint
-│   │   ├── process/       # Video processing
-│   │   └── clips/         # Clip generation
-│   ├── globals.css        # Global styles
-│   ├── layout.tsx         # Root layout
-│   └── page.tsx          # Home page
-├── components/            # React components
-│   ├── Header.tsx         # Navigation header
-│   ├── VideoUpload.tsx    # Upload interface
-│   └── Features.tsx       # Feature showcase
-├── lib/                   # Utility libraries
-│   └── services/          # Core services
-│       ├── videoProcessor.ts  # Video processing logic
-│       └── aiAnalyzer.ts     # AI analysis services
-├── types/                 # TypeScript type definitions
-└── public/               # Static assets
+├── app/                        # Next.js App Router
+│   ├── api/
+│   │   ├── upload/            # File upload with validation + metadata extraction
+│   │   ├── process/           # Video analysis (AI + FFmpeg pipeline)
+│   │   ├── clips/             # Clip generation and management
+│   │   ├── video/[filename]/  # Video file serving with range requests
+│   │   └── download/[clipId]/ # Clip download endpoint
+│   ├── dashboard/             # Clips dashboard page
+│   └── page.tsx               # Home page with upload interface
+├── components/
+│   ├── Header.tsx             # Navigation with dashboard link
+│   ├── VideoUpload.tsx        # Full upload → analyze → generate flow
+│   └── Features.tsx           # Feature showcase section
+├── lib/
+│   ├── db.ts                  # Prisma client singleton
+│   └── services/
+│       ├── ffmpeg.ts          # FFmpeg wrapper (metadata, frames, clips)
+│       ├── videoProcessor.ts  # Orchestrates the processing pipeline
+│       └── aiAnalyzer.ts      # OpenAI Vision + Whisper + GPT analysis
+├── prisma/
+│   └── schema.prisma          # Database schema
+├── types/                     # TypeScript interfaces
+└── public/clips/              # Generated clip output directory
 ```
+
+## How It Works
+
+1. **Upload**: User uploads a video file (up to 500MB) or provides a URL
+2. **Metadata**: FFmpeg extracts video duration, resolution, FPS, codecs
+3. **Audio**: FFmpeg extracts audio track for transcription
+4. **Transcription**: OpenAI Whisper converts speech to text
+5. **Frame Analysis**: FFmpeg extracts frames → GPT-4o Vision analyzes emotions per frame
+6. **Highlights**: Algorithm finds emotional peaks using smoothed intensity scores + dynamic thresholds
+7. **Selection**: User reviews highlights, selects segments, picks target platform
+8. **Clip Generation**: FFmpeg cuts clips with fade effects and platform-specific aspect ratios
+9. **Download**: Clips served via download endpoint
+
+## API Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/upload` | Upload video file |
+| GET | `/api/upload` | Get upload constraints |
+| POST | `/api/process` | Start video analysis |
+| GET | `/api/process?jobId=` | Check processing status |
+| PUT | `/api/process` | Get analysis results |
+| POST | `/api/clips` | Generate clips from segments |
+| GET | `/api/clips?videoId=` | List clips for a video |
+| GET | `/api/clips?clipId=` | Get single clip status |
+| DELETE | `/api/clips?clipId=` | Delete a clip |
+| GET | `/api/video/[filename]` | Stream video file (supports range requests) |
+| GET | `/api/download/[clipId]` | Download generated clip |
 
 ## Environment Variables
 
 ```bash
-# AI Services
-OPENAI_API_KEY=your_openai_api_key
-GOOGLE_CLOUD_API_KEY=your_google_cloud_api_key
-AZURE_COGNITIVE_SERVICES_KEY=your_azure_key
+# Required for AI features
+OPENAI_API_KEY="sk-..."
 
-# File Storage
-AWS_ACCESS_KEY_ID=your_aws_access_key
-AWS_SECRET_ACCESS_KEY=your_aws_secret_key
-AWS_S3_BUCKET=your_s3_bucket
+# Required for database persistence (optional - falls back to in-memory)
+DATABASE_URL="postgresql://user:pass@localhost:5432/shortcontent_ai"
 
-# Database (future)
-DATABASE_URL=postgresql://username:password@localhost:5432/shortcontent_ai
+# FFmpeg path (auto-detected if on PATH)
+FFMPEG_PATH="/usr/local/bin/ffmpeg"
 ```
 
-## Development Workflow
+See `.env.example` for all available configuration options.
 
-1. **Upload Video**: Users can upload files or provide YouTube/Vimeo URLs
-2. **AI Analysis**: System analyzes video for emotions and engagement patterns
-3. **Highlight Detection**: AI identifies the most compelling moments
-4. **Clip Generation**: Automatically creates short clips from highlights
-5. **Customization**: Users can edit clips, add transitions, and customize output
-6. **Export**: Download clips optimized for different social platforms
+## Graceful Degradation
 
-## API Endpoints
+The app works at multiple capability levels:
 
-- `POST /api/upload` - Upload video files
-- `POST /api/process` - Start video analysis
-- `GET /api/process?jobId=...` - Check processing status
-- `POST /api/clips` - Generate clips from analysis
-- `GET /api/clips?videoId=...` - Get clips for a video
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature-name`
-3. Make your changes and test
-4. Submit a pull request
-
-## Roadmap
-
-- [ ] Implement actual FFmpeg video processing
-- [ ] Add user authentication and accounts
-- [ ] Database integration for storing projects
-- [ ] Advanced AI models for better emotion detection
-- [ ] Real-time collaboration features
-- [ ] Mobile app development
-- [ ] Social media platform integrations
-- [ ] Advanced editing tools and effects
+| FFmpeg | OpenAI Key | Capability |
+|--------|------------|------------|
+| Yes | Yes | Full pipeline: real metadata, transcription, vision analysis, clip generation |
+| Yes | No | FFmpeg metadata + default emotion arc analysis + clip generation |
+| No | Yes | AI-only analysis from transcript, no clip generation |
+| No | No | Default emotion arc analysis, highlight identification, no clip generation |
 
 ## License
 
-MIT License - see LICENSE file for details.
+MIT License

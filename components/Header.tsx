@@ -9,7 +9,7 @@ export default function Header() {
     <header className="bg-tech-dark/80 backdrop-blur-md border-b border-cyan-400/20 sticky top-0 z-50">
       <div className="container mx-auto px-4 py-4">
         <div className="flex items-center justify-between">
-          <div className="flex items-center space-x-3">
+          <a href="/" className="flex items-center space-x-3">
             <div className="relative">
               <div className="w-10 h-10 bg-gradient-to-br from-cyan-400 to-cyan-600 rounded-xl flex items-center justify-center animate-glow">
                 <span className="text-white font-bold text-sm">SC</span>
@@ -23,36 +23,35 @@ export default function Header() {
                 <span className="text-xs text-cyan-400">AI-Powered</span>
               </div>
             </div>
-          </div>
-          
+          </a>
+
           <nav className="hidden md:flex space-x-8">
+            <a href="/" className="text-gray-300 hover:text-cyan-400 transition-all duration-200 hover:scale-105 relative group">
+              Home
+              <div className="absolute bottom-0 left-0 w-0 h-0.5 bg-cyan-400 transition-all duration-200 group-hover:w-full"></div>
+            </a>
+            <a href="/dashboard" className="text-gray-300 hover:text-cyan-400 transition-all duration-200 hover:scale-105 relative group">
+              Dashboard
+              <div className="absolute bottom-0 left-0 w-0 h-0.5 bg-cyan-400 transition-all duration-200 group-hover:w-full"></div>
+            </a>
             <a href="#features" className="text-gray-300 hover:text-cyan-400 transition-all duration-200 hover:scale-105 relative group">
               Features
               <div className="absolute bottom-0 left-0 w-0 h-0.5 bg-cyan-400 transition-all duration-200 group-hover:w-full"></div>
             </a>
-            <a href="#pricing" className="text-gray-300 hover:text-cyan-400 transition-all duration-200 hover:scale-105 relative group">
-              Pricing
-              <div className="absolute bottom-0 left-0 w-0 h-0.5 bg-cyan-400 transition-all duration-200 group-hover:w-full"></div>
-            </a>
-            <a href="#about" className="text-gray-300 hover:text-cyan-400 transition-all duration-200 hover:scale-105 relative group">
-              About
-              <div className="absolute bottom-0 left-0 w-0 h-0.5 bg-cyan-400 transition-all duration-200 group-hover:w-full"></div>
-            </a>
           </nav>
-          
+
           <div className="flex items-center space-x-4">
-            <button className="text-gray-300 hover:text-cyan-400 transition-all duration-200 hover:scale-105">
-              Sign In
-            </button>
-            <button className="relative group">
+            <a href="/dashboard" className="text-gray-300 hover:text-cyan-400 transition-all duration-200 hover:scale-105">
+              My Clips
+            </a>
+            <a href="/" className="relative group">
               <div className="absolute inset-0 bg-gradient-to-r from-cyan-400 to-cyan-600 rounded-lg blur-sm group-hover:blur-md transition-all duration-200"></div>
               <div className="relative bg-gradient-to-r from-cyan-400 to-cyan-600 text-white font-medium py-2 px-6 rounded-lg hover:shadow-lg hover:shadow-cyan-400/25 transition-all duration-200">
                 Get Started
               </div>
-            </button>
-            
-            {/* Mobile menu button */}
-            <button 
+            </a>
+
+            <button
               className="md:hidden text-gray-300 hover:text-cyan-400 transition-colors"
               onClick={() => setIsMenuOpen(!isMenuOpen)}
             >
@@ -66,14 +65,13 @@ export default function Header() {
             </button>
           </div>
         </div>
-        
-        {/* Mobile menu */}
+
         {isMenuOpen && (
           <div className="md:hidden mt-4 pb-4 border-t border-cyan-400/20">
             <nav className="flex flex-col space-y-4 pt-4">
+              <a href="/" className="text-gray-300 hover:text-cyan-400 transition-colors">Home</a>
+              <a href="/dashboard" className="text-gray-300 hover:text-cyan-400 transition-colors">Dashboard</a>
               <a href="#features" className="text-gray-300 hover:text-cyan-400 transition-colors">Features</a>
-              <a href="#pricing" className="text-gray-300 hover:text-cyan-400 transition-colors">Pricing</a>
-              <a href="#about" className="text-gray-300 hover:text-cyan-400 transition-colors">About</a>
             </nav>
           </div>
         )}
