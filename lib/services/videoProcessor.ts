@@ -1,121 +1,217 @@
+import { join } from 'path'
+import { mkdir } from 'fs/promises'
 import { VideoFile, VideoAnalysis, EmotionData, HighlightSegment } from '@/types'
+import {
+  isFFmpegAvailable,
+  getVideoMetadata,
+  extractAudio,
+  extractFrames,
+  generateClip as ffmpegGenerateClip,
+  generateThumbnail,
+  VideoMetadata,
+} from './ffmpeg'
+import { createAIAnalyzer } from './aiAnalyzer'
+
+const UPLOADS_DIR = join(process.cwd(), 'uploads')
+const CLIPS_DIR = join(process.cwd(), 'public', 'clips')
+const TEMP_DIR = join(process.cwd(), 'tmp')
 
 export class VideoProcessor {
-  private apiKey: string
-  
-  constructor(apiKey?: string) {
-    this.apiKey = apiKey || process.env.OPENAI_API_KEY || ''
+  private ffmpegAvailable: boolean | null = null
+
+  async checkFFmpeg(): Promise<boolean> {
+    if (this.ffmpegAvailable === null) {
+      this.ffmpegAvailable = await isFFmpegAvailable()
+    }
+    return this.ffmpegAvailable
   }
 
-  async processVideo(video: VideoFile): Promise<VideoAnalysis> {
+  async processVideo(
+    video: VideoFile,
+    onProgress?: (progress: number, message: string) => void
+  ): Promise<VideoAnalysis> {
     try {
-      // Step 1: Extract audio and video metadata
-      const metadata = await this.extractMetadata(video)
-      
-      // Step 2: Generate transcript
-      const transcript = await this.generateTranscript(video)
-      
-      // Step 3: Analyze emotions and sentiment
-      const emotions = await this.analyzeEmotions(video, transcript)
-      
-      // Step 4: Identify highlight segments
-      const highlights = await this.identifyHighlights(emotions, transcript)
-      
-      const analysis: VideoAnalysis = {
+      const hasFFmpeg = await this.checkFFmpeg()
+      const filePath = this.getFilePath(video)
+
+      // Step 1: Extract metadata
+      onProgress?.(10, 'Extracting video metadata...')
+      let metadata: VideoMetadata
+      if (hasFFmpeg && filePath) {
+        metadata = await getVideoMetadata(filePath)
+      } else {
+        metadata = {
+          duration: video.duration || 300,
+          width: 1920,
+          height: 1080,
+          fps: 30,
+          codec: 'unknown',
+          bitrate: 0,
+          audioCodec: 'unknown',
+          audioSampleRate: 44100,
+        }
+      }
+
+      // Step 2: Extract audio and generate transcript
+      onProgress?.(25, 'Generating transcript...')
+      let transcript = ''
+      const aiAnalyzer = createAIAnalyzer()
+
+      if (hasFFmpeg && filePath) {
+        const audioDir = join(TEMP_DIR, video.id)
+        await mkdir(audioDir, { recursive: true })
+        const audioPath = join(audioDir, 'audio.mp3')
+
+        try {
+          await extractAudio(filePath, audioPath)
+          transcript = await aiAnalyzer.generateTranscript(audioPath)
+        } catch (err) {
+          console.warn('Audio extraction/transcription failed, continuing without:', err)
+          transcript = ''
+        }
+      } else {
+        transcript = await aiAnalyzer.generateTranscript('')
+      }
+
+      // Step 3: Analyze emotions from video frames
+      onProgress?.(50, 'Analyzing emotions and engagement...')
+      let emotions: EmotionData[] = []
+
+      if (hasFFmpeg && filePath) {
+        const framesDir = join(TEMP_DIR, video.id, 'frames')
+        try {
+          const frameFiles = await extractFrames(filePath, framesDir, 10)
+          emotions = await aiAnalyzer.analyzeVideoFrames(filePath, 10, frameFiles)
+        } catch (err) {
+          console.warn('Frame extraction/analysis failed, using AI text analysis:', err)
+          emotions = await aiAnalyzer.analyzeFromTranscript(transcript, metadata.duration)
+        }
+      } else {
+        emotions = await aiAnalyzer.analyzeFromTranscript(transcript, metadata.duration)
+      }
+
+      // Step 4: Identify highlights
+      onProgress?.(75, 'Identifying highlight segments...')
+      const highlights = await this.identifyHighlights(emotions, transcript, metadata.duration)
+
+      // Step 5: Generate thumbnails for highlights
+      onProgress?.(90, 'Generating thumbnails...')
+      if (hasFFmpeg && filePath) {
+        for (const highlight of highlights) {
+          try {
+            const thumbDir = join(CLIPS_DIR, 'thumbs')
+            await mkdir(thumbDir, { recursive: true })
+            const thumbPath = join(thumbDir, `${highlight.id}.jpg`)
+            await generateThumbnail(filePath, thumbPath, highlight.startTime + 2)
+            highlight.thumbnail = `/clips/thumbs/${highlight.id}.jpg`
+          } catch {
+            // Thumbnail generation failed, continue without
+          }
+        }
+      }
+
+      onProgress?.(100, 'Analysis complete!')
+
+      return {
         id: `analysis_${Date.now()}`,
         videoId: video.id,
         emotions,
         highlights,
         transcript,
         processingStatus: 'completed',
-        createdAt: new Date()
+        createdAt: new Date(),
       }
-      
-      return analysis
     } catch (error) {
       console.error('Video processing failed:', error)
-      throw new Error('Failed to process video')
+      throw new Error(`Failed to process video: ${error instanceof Error ? error.message : 'Unknown error'}`)
     }
   }
 
-  private async extractMetadata(video: VideoFile) {
-    // TODO: Implement FFmpeg metadata extraction
-    // This would extract duration, frame rate, resolution, etc.
-    return {
-      duration: 0,
-      fps: 30,
-      width: 1920,
-      height: 1080
+  async identifyHighlights(
+    emotions: EmotionData[],
+    transcript: string,
+    videoDuration: number
+  ): Promise<HighlightSegment[]> {
+    if (emotions.length === 0) {
+      return this.generateDefaultHighlights(videoDuration)
     }
-  }
 
-  private async generateTranscript(video: VideoFile): Promise<string> {
-    // TODO: Implement speech-to-text
-    // Could use OpenAI Whisper, Google Speech-to-Text, or Azure Speech Services
-    
-    // Mock implementation
-    return "This is a placeholder transcript that would be generated from the video's audio track using speech-to-text technology."
-  }
-
-  private async analyzeEmotions(video: VideoFile, transcript: string): Promise<EmotionData[]> {
-    // TODO: Implement emotion analysis
-    // This would analyze video frames and audio for emotional content
-    
-    // Mock implementation - generate sample emotion data
-    const emotions: EmotionData[] = []
-    const duration = 300 // 5 minutes mock duration
-    const intervals = 30 // 30 intervals (10 seconds each)
-    
-    for (let i = 0; i < intervals; i++) {
-      const timestamp = (duration / intervals) * i
-      emotions.push({
-        timestamp,
-        emotions: {
-          joy: Math.random() * 0.8,
-          sadness: Math.random() * 0.3,
-          anger: Math.random() * 0.2,
-          fear: Math.random() * 0.1,
-          surprise: Math.random() * 0.4,
-          neutral: Math.random() * 0.5
-        },
-        confidence: 0.85 + Math.random() * 0.15
-      })
-    }
-    
-    return emotions
-  }
-
-  private async identifyHighlights(emotions: EmotionData[], transcript: string): Promise<HighlightSegment[]> {
-    // TODO: Implement highlight identification logic
-    // This would find peaks in emotional intensity and engagement
-    
     const highlights: HighlightSegment[] = []
-    
-    // Find emotion peaks
-    emotions.forEach((emotion, index) => {
-      const totalEmotionalIntensity = 
-        emotion.emotions.joy + 
-        emotion.emotions.surprise + 
-        emotion.emotions.anger +
-        emotion.emotions.fear
-      
-      // If emotional intensity is above threshold, consider it a highlight
-      if (totalEmotionalIntensity > 1.2) {
-        highlights.push({
-          id: `highlight_${index}`,
-          startTime: Math.max(0, emotion.timestamp - 15), // 15 seconds before peak
-          endTime: emotion.timestamp + 15, // 15 seconds after peak
-          score: totalEmotionalIntensity * emotion.confidence,
-          emotionPeaks: this.getTopEmotions(emotion.emotions),
-          description: `High ${this.getTopEmotions(emotion.emotions)[0]} moment at ${this.formatTime(emotion.timestamp)}`
-        })
-      }
+
+    // Calculate moving average of emotional intensity
+    const windowSize = 3
+    const intensities = emotions.map((e) => {
+      return (
+        e.emotions.joy * 1.2 +
+        e.emotions.surprise * 1.1 +
+        e.emotions.anger * 0.9 +
+        e.emotions.fear * 0.8 +
+        e.emotions.sadness * 0.7
+      )
     })
 
-    // Sort by score and return top highlights
+    // Find peaks using smoothed intensities
+    const smoothed = intensities.map((_, i) => {
+      let sum = 0
+      let count = 0
+      for (let j = Math.max(0, i - windowSize); j <= Math.min(intensities.length - 1, i + windowSize); j++) {
+        sum += intensities[j]
+        count++
+      }
+      return sum / count
+    })
+
+    // Dynamic threshold: mean + 0.5 * std deviation
+    const mean = smoothed.reduce((a, b) => a + b, 0) / smoothed.length
+    const stdDev = Math.sqrt(smoothed.reduce((a, b) => a + (b - mean) ** 2, 0) / smoothed.length)
+    const threshold = mean + 0.5 * stdDev
+
+    for (let i = 0; i < smoothed.length; i++) {
+      if (smoothed[i] > threshold) {
+        const emotion = emotions[i]
+        const clipDuration = Math.min(30, Math.max(15, smoothed[i] * 10))
+        const startTime = Math.max(0, emotion.timestamp - clipDuration / 2)
+        const endTime = Math.min(videoDuration, emotion.timestamp + clipDuration / 2)
+
+        const overlaps = highlights.some(
+          (h) => startTime < h.endTime && endTime > h.startTime
+        )
+
+        if (!overlaps) {
+          const topEmotions = this.getTopEmotions(emotion.emotions)
+          highlights.push({
+            id: `highlight_${i}_${Date.now()}`,
+            startTime: Math.round(startTime * 10) / 10,
+            endTime: Math.round(endTime * 10) / 10,
+            score: Math.round(smoothed[i] * 100) / 100,
+            emotionPeaks: topEmotions,
+            description: `${this.getEmotionLabel(topEmotions[0])} moment at ${this.formatTime(emotion.timestamp)}`,
+          })
+        }
+      }
+    }
+
+    return highlights.sort((a, b) => b.score - a.score).slice(0, 8)
+  }
+
+  private generateDefaultHighlights(duration: number): HighlightSegment[] {
+    const clipLength = 30
+    const numClips = Math.min(5, Math.floor(duration / (clipLength * 2)))
+    const highlights: HighlightSegment[] = []
+
+    for (let i = 0; i < numClips; i++) {
+      const startTime = Math.round(((duration / (numClips + 1)) * (i + 1)) - clipLength / 2)
+      highlights.push({
+        id: `highlight_default_${i}_${Date.now()}`,
+        startTime: Math.max(0, startTime),
+        endTime: Math.min(duration, startTime + clipLength),
+        score: 0.5,
+        emotionPeaks: ['neutral'],
+        description: `Segment ${i + 1} at ${this.formatTime(startTime)}`,
+      })
+    }
+
     return highlights
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 5) // Top 5 highlights
   }
 
   private getTopEmotions(emotions: Record<string, number>): string[] {
@@ -125,18 +221,70 @@ export class VideoProcessor {
       .map(([emotion]) => emotion)
   }
 
+  private getEmotionLabel(emotion: string): string {
+    const labels: Record<string, string> = {
+      joy: 'High energy',
+      surprise: 'Surprising',
+      anger: 'Intense',
+      fear: 'Suspenseful',
+      sadness: 'Emotional',
+      neutral: 'Notable',
+    }
+    return labels[emotion] || 'Notable'
+  }
+
   private formatTime(seconds: number): string {
     const minutes = Math.floor(seconds / 60)
     const remainingSeconds = Math.floor(seconds % 60)
     return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`
   }
 
-  async generateClip(video: VideoFile, segment: HighlightSegment): Promise<string> {
-    // TODO: Implement actual video clipping using FFmpeg
-    // This would extract the specified segment from the original video
-    
-    // Mock implementation
-    return `clip_${segment.id}_${Date.now()}.mp4`
+  private getFilePath(video: VideoFile): string | null {
+    if (video.url && video.url.startsWith('/api/video/')) {
+      const filename = video.url.split('/').pop()
+      if (filename) return join(UPLOADS_DIR, filename)
+    }
+    return join(UPLOADS_DIR, `${video.id}_${video.name}`)
+  }
+
+  async generateClipFile(
+    video: VideoFile,
+    segment: HighlightSegment,
+    options: {
+      platform?: 'tiktok' | 'instagram' | 'youtube' | 'general'
+      addFadeIn?: boolean
+      addFadeOut?: boolean
+    } = {}
+  ): Promise<{ filePath: string; outputUrl: string }> {
+    const hasFFmpeg = await this.checkFFmpeg()
+    const filePath = this.getFilePath(video)
+
+    await mkdir(CLIPS_DIR, { recursive: true })
+
+    const clipFilename = `clip_${segment.id}_${Date.now()}.mp4`
+    const clipPath = join(CLIPS_DIR, clipFilename)
+    const outputUrl = `/clips/${clipFilename}`
+
+    if (hasFFmpeg && filePath) {
+      const formatMap: Record<string, 'vertical' | 'square' | 'horizontal'> = {
+        tiktok: 'vertical',
+        instagram: 'vertical',
+        youtube: 'horizontal',
+        general: 'horizontal',
+      }
+
+      await ffmpegGenerateClip(filePath, clipPath, segment.startTime, segment.endTime, {
+        format: formatMap[options.platform || 'general'],
+        addFadeIn: options.addFadeIn ?? true,
+        addFadeOut: options.addFadeOut ?? true,
+      })
+    } else {
+      throw new Error(
+        'FFmpeg is required for clip generation. Please install FFmpeg and set FFMPEG_PATH.'
+      )
+    }
+
+    return { filePath: clipPath, outputUrl }
   }
 }
 
