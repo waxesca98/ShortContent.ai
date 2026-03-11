@@ -1,142 +1,193 @@
-import { VideoFile, VideoAnalysis, EmotionData, HighlightSegment } from '@/types'
+import ffmpeg from 'fluent-ffmpeg'
+import { join } from 'path'
+import { mkdir, unlink, access } from 'fs/promises'
+import { createWriteStream } from 'fs'
+import { VideoFile, VideoMetadata, HighlightSegment, ClipSettings, TranscriptSegment } from '@/types'
+import { config } from '@/lib/config'
 
 export class VideoProcessor {
-  private apiKey: string
-  
-  constructor(apiKey?: string) {
-    this.apiKey = apiKey || process.env.OPENAI_API_KEY || ''
-  }
+  async extractMetadata(filepath: string): Promise<VideoMetadata> {
+    return new Promise((resolve, reject) => {
+      ffmpeg.ffprobe(filepath, (err, data) => {
+        if (err) return reject(new Error(`Failed to probe video: ${err.message}`))
 
-  async processVideo(video: VideoFile): Promise<VideoAnalysis> {
-    try {
-      // Step 1: Extract audio and video metadata
-      const metadata = await this.extractMetadata(video)
-      
-      // Step 2: Generate transcript
-      const transcript = await this.generateTranscript(video)
-      
-      // Step 3: Analyze emotions and sentiment
-      const emotions = await this.analyzeEmotions(video, transcript)
-      
-      // Step 4: Identify highlight segments
-      const highlights = await this.identifyHighlights(emotions, transcript)
-      
-      const analysis: VideoAnalysis = {
-        id: `analysis_${Date.now()}`,
-        videoId: video.id,
-        emotions,
-        highlights,
-        transcript,
-        processingStatus: 'completed',
-        createdAt: new Date()
-      }
-      
-      return analysis
-    } catch (error) {
-      console.error('Video processing failed:', error)
-      throw new Error('Failed to process video')
-    }
-  }
+        const videoStream = data.streams.find(s => s.codec_type === 'video')
+        const audioStream = data.streams.find(s => s.codec_type === 'audio')
 
-  private async extractMetadata(video: VideoFile) {
-    // TODO: Implement FFmpeg metadata extraction
-    // This would extract duration, frame rate, resolution, etc.
-    return {
-      duration: 0,
-      fps: 30,
-      width: 1920,
-      height: 1080
-    }
-  }
-
-  private async generateTranscript(video: VideoFile): Promise<string> {
-    // TODO: Implement speech-to-text
-    // Could use OpenAI Whisper, Google Speech-to-Text, or Azure Speech Services
-    
-    // Mock implementation
-    return "This is a placeholder transcript that would be generated from the video's audio track using speech-to-text technology."
-  }
-
-  private async analyzeEmotions(video: VideoFile, transcript: string): Promise<EmotionData[]> {
-    // TODO: Implement emotion analysis
-    // This would analyze video frames and audio for emotional content
-    
-    // Mock implementation - generate sample emotion data
-    const emotions: EmotionData[] = []
-    const duration = 300 // 5 minutes mock duration
-    const intervals = 30 // 30 intervals (10 seconds each)
-    
-    for (let i = 0; i < intervals; i++) {
-      const timestamp = (duration / intervals) * i
-      emotions.push({
-        timestamp,
-        emotions: {
-          joy: Math.random() * 0.8,
-          sadness: Math.random() * 0.3,
-          anger: Math.random() * 0.2,
-          fear: Math.random() * 0.1,
-          surprise: Math.random() * 0.4,
-          neutral: Math.random() * 0.5
-        },
-        confidence: 0.85 + Math.random() * 0.15
-      })
-    }
-    
-    return emotions
-  }
-
-  private async identifyHighlights(emotions: EmotionData[], transcript: string): Promise<HighlightSegment[]> {
-    // TODO: Implement highlight identification logic
-    // This would find peaks in emotional intensity and engagement
-    
-    const highlights: HighlightSegment[] = []
-    
-    // Find emotion peaks
-    emotions.forEach((emotion, index) => {
-      const totalEmotionalIntensity = 
-        emotion.emotions.joy + 
-        emotion.emotions.surprise + 
-        emotion.emotions.anger +
-        emotion.emotions.fear
-      
-      // If emotional intensity is above threshold, consider it a highlight
-      if (totalEmotionalIntensity > 1.2) {
-        highlights.push({
-          id: `highlight_${index}`,
-          startTime: Math.max(0, emotion.timestamp - 15), // 15 seconds before peak
-          endTime: emotion.timestamp + 15, // 15 seconds after peak
-          score: totalEmotionalIntensity * emotion.confidence,
-          emotionPeaks: this.getTopEmotions(emotion.emotions),
-          description: `High ${this.getTopEmotions(emotion.emotions)[0]} moment at ${this.formatTime(emotion.timestamp)}`
+        resolve({
+          duration: data.format.duration || 0,
+          fps: videoStream ? eval(videoStream.r_frame_rate || '30') : 30,
+          width: videoStream?.width || 0,
+          height: videoStream?.height || 0,
+          codec: videoStream?.codec_name || 'unknown',
+          bitrate: parseInt(String(data.format.bit_rate || '0'), 10),
+          audioCodec: audioStream?.codec_name || 'none',
+          audioSampleRate: parseInt(String(audioStream?.sample_rate || '0'), 10),
         })
+      })
+    })
+  }
+
+  async extractAudio(filepath: string): Promise<string> {
+    await mkdir(config.tempDir, { recursive: true })
+    const audioPath = join(config.tempDir, `audio_${Date.now()}.mp3`)
+
+    return new Promise((resolve, reject) => {
+      ffmpeg(filepath)
+        .noVideo()
+        .audioCodec('libmp3lame')
+        .audioBitrate('128k')
+        .output(audioPath)
+        .on('end', () => resolve(audioPath))
+        .on('error', (err) => reject(new Error(`Audio extraction failed: ${err.message}`)))
+        .run()
+    })
+  }
+
+  async generateClip(
+    inputPath: string,
+    segment: HighlightSegment,
+    settings: ClipSettings,
+    outputFilename: string
+  ): Promise<string> {
+    await mkdir(config.clipsDir, { recursive: true })
+    const outputPath = join(config.clipsDir, outputFilename)
+    const duration = segment.endTime - segment.startTime
+
+    return new Promise((resolve, reject) => {
+      let cmd = ffmpeg(inputPath)
+        .setStartTime(segment.startTime)
+        .setDuration(Math.min(duration, settings.maxDuration))
+
+      // Aspect ratio / reframing
+      const filterChain: string[] = []
+      if (settings.aspectRatio === '9:16') {
+        filterChain.push('crop=ih*9/16:ih')
+        filterChain.push('scale=1080:1920')
+      } else if (settings.aspectRatio === '1:1') {
+        filterChain.push('crop=min(iw\\,ih):min(iw\\,ih)')
+        filterChain.push('scale=1080:1080')
+      } else {
+        filterChain.push('scale=1920:1080')
       }
+
+      // Transitions: fade in/out
+      if (settings.addTransitions) {
+        filterChain.push('fade=t=in:st=0:d=0.5')
+        const fadeDuration = Math.min(duration, settings.maxDuration)
+        filterChain.push(`fade=t=out:st=${fadeDuration - 0.5}:d=0.5`)
+      }
+
+      if (filterChain.length > 0) {
+        cmd = cmd.videoFilters(filterChain)
+      }
+
+      // Audio normalization
+      if (settings.normalizeAudio) {
+        cmd = cmd.audioFilters('loudnorm=I=-16:TP=-1.5:LRA=11')
+      }
+
+      cmd
+        .videoCodec('libx264')
+        .audioCodec('aac')
+        .outputOptions(['-preset', 'fast', '-crf', '23', '-movflags', '+faststart'])
+        .output(outputPath)
+        .on('end', () => resolve(outputPath))
+        .on('error', (err) => reject(new Error(`Clip generation failed: ${err.message}`)))
+        .run()
+    })
+  }
+
+  async generateSubtitleFile(
+    segments: TranscriptSegment[],
+    clipStart: number,
+    clipEnd: number
+  ): Promise<string> {
+    await mkdir(config.tempDir, { recursive: true })
+    const srtPath = join(config.tempDir, `subs_${Date.now()}.srt`)
+
+    // Filter segments that fall within the clip range
+    const clipSegments = segments.filter(
+      s => s.end > clipStart && s.start < clipEnd
+    )
+
+    let srtContent = ''
+    clipSegments.forEach((seg, i) => {
+      const start = Math.max(0, seg.start - clipStart)
+      const end = Math.min(clipEnd - clipStart, seg.end - clipStart)
+      srtContent += `${i + 1}\n`
+      srtContent += `${this.formatSrtTime(start)} --> ${this.formatSrtTime(end)}\n`
+      srtContent += `${seg.text}\n\n`
     })
 
-    // Sort by score and return top highlights
-    return highlights
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 5) // Top 5 highlights
+    const stream = createWriteStream(srtPath)
+    stream.write(srtContent)
+    stream.end()
+
+    return new Promise((resolve, reject) => {
+      stream.on('finish', () => resolve(srtPath))
+      stream.on('error', reject)
+    })
   }
 
-  private getTopEmotions(emotions: Record<string, number>): string[] {
-    return Object.entries(emotions)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 2)
-      .map(([emotion]) => emotion)
+  async burnSubtitles(
+    videoPath: string,
+    subtitlePath: string,
+    style: 'default' | 'bold' | 'minimal'
+  ): Promise<string> {
+    const outputPath = videoPath.replace('.mp4', '_subtitled.mp4')
+
+    const styles: Record<string, string> = {
+      default: "FontName=Arial,FontSize=24,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Shadow=1",
+      bold: "FontName=Impact,FontSize=28,PrimaryColour=&H0000FFFF,OutlineColour=&H00000000,Outline=3,Shadow=2,Bold=1",
+      minimal: "FontName=Helvetica,FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H80000000,Outline=1,Shadow=0",
+    }
+
+    return new Promise((resolve, reject) => {
+      ffmpeg(videoPath)
+        .videoFilters(`subtitles=${subtitlePath}:force_style='${styles[style]}'`)
+        .videoCodec('libx264')
+        .audioCodec('copy')
+        .outputOptions(['-preset', 'fast', '-crf', '23'])
+        .output(outputPath)
+        .on('end', () => resolve(outputPath))
+        .on('error', (err) => reject(new Error(`Subtitle burn failed: ${err.message}`)))
+        .run()
+    })
   }
 
-  private formatTime(seconds: number): string {
-    const minutes = Math.floor(seconds / 60)
-    const remainingSeconds = Math.floor(seconds % 60)
-    return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`
+  async generateThumbnail(filepath: string, timestamp: number): Promise<string> {
+    await mkdir(config.tempDir, { recursive: true })
+    const thumbPath = join(config.tempDir, `thumb_${Date.now()}.jpg`)
+
+    return new Promise((resolve, reject) => {
+      ffmpeg(filepath)
+        .screenshots({
+          timestamps: [timestamp],
+          filename: thumbPath.split('/').pop()!,
+          folder: config.tempDir,
+          size: '320x180'
+        })
+        .on('end', () => resolve(thumbPath))
+        .on('error', (err) => reject(new Error(`Thumbnail generation failed: ${err.message}`)))
+    })
   }
 
-  async generateClip(video: VideoFile, segment: HighlightSegment): Promise<string> {
-    // TODO: Implement actual video clipping using FFmpeg
-    // This would extract the specified segment from the original video
-    
-    // Mock implementation
-    return `clip_${segment.id}_${Date.now()}.mp4`
+  async cleanup(filepath: string): Promise<void> {
+    try {
+      await access(filepath)
+      await unlink(filepath)
+    } catch {
+      // file doesn't exist, ignore
+    }
+  }
+
+  private formatSrtTime(seconds: number): string {
+    const h = Math.floor(seconds / 3600)
+    const m = Math.floor((seconds % 3600) / 60)
+    const s = Math.floor(seconds % 60)
+    const ms = Math.floor((seconds % 1) * 1000)
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`
   }
 }
 

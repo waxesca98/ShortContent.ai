@@ -1,194 +1,162 @@
-import { EmotionData } from '@/types'
-
-export interface AIAnalysisConfig {
-  provider: 'openai' | 'google' | 'azure'
-  apiKey: string
-  model?: string
-}
+import OpenAI from 'openai'
+import { createReadStream } from 'fs'
+import { EmotionData, TranscriptSegment, HighlightSegment, ViralityScore } from '@/types'
+import { config } from '@/lib/config'
 
 export class AIAnalyzer {
-  private config: AIAnalysisConfig
+  private openai: OpenAI
 
-  constructor(config: AIAnalysisConfig) {
-    this.config = config
+  constructor() {
+    this.openai = new OpenAI({ apiKey: config.openaiApiKey })
   }
 
-  async analyzeVideoFrames(videoPath: string, intervalSeconds: number = 10): Promise<EmotionData[]> {
-    // TODO: Implement frame-by-frame emotion analysis
-    switch (this.config.provider) {
-      case 'openai':
-        return this.analyzeWithOpenAI(videoPath, intervalSeconds)
-      case 'google':
-        return this.analyzeWithGoogleVision(videoPath, intervalSeconds)
-      case 'azure':
-        return this.analyzeWithAzureCognitive(videoPath, intervalSeconds)
-      default:
-        throw new Error('Unsupported AI provider')
-    }
-  }
-
-  async analyzeAudioSentiment(audioPath: string): Promise<{ sentiment: string; confidence: number }[]> {
-    // TODO: Implement audio sentiment analysis
-    // This would analyze speech patterns, tone, and sentiment from audio
-    return [
-      { sentiment: 'positive', confidence: 0.85 },
-      { sentiment: 'excited', confidence: 0.72 },
-      { sentiment: 'neutral', confidence: 0.45 }
-    ]
-  }
-
-  async generateTranscript(audioPath: string): Promise<string> {
-    // TODO: Implement speech-to-text
-    switch (this.config.provider) {
-      case 'openai':
-        return this.transcribeWithWhisper(audioPath)
-      case 'google':
-        return this.transcribeWithGoogleSpeech(audioPath)
-      case 'azure':
-        return this.transcribeWithAzureSpeech(audioPath)
-      default:
-        throw new Error('Unsupported transcription provider')
-    }
-  }
-
-  async analyzeEngagementPatterns(transcript: string, emotions: EmotionData[]): Promise<{
-    keyMoments: Array<{
-      timestamp: number
-      reason: string
-      score: number
-    }>
-    overallEngagement: number
+  /**
+   * Transcribe audio using OpenAI Whisper with word-level timestamps
+   */
+  async transcribe(audioPath: string): Promise<{
+    text: string
+    segments: TranscriptSegment[]
   }> {
-    // TODO: Implement engagement pattern analysis
-    // This would identify moments likely to drive high engagement
-    
-    const keyMoments = emotions
-      .map((emotion, index) => ({
-        timestamp: emotion.timestamp,
-        reason: this.getEngagementReason(emotion),
-        score: this.calculateEngagementScore(emotion)
-      }))
-      .filter(moment => moment.score > 0.7)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 10)
-
-    const overallEngagement = emotions.reduce((sum, emotion) => {
-      return sum + this.calculateEngagementScore(emotion)
-    }, 0) / emotions.length
-
-    return { keyMoments, overallEngagement }
-  }
-
-  private async analyzeWithOpenAI(videoPath: string, intervalSeconds: number): Promise<EmotionData[]> {
-    // TODO: Implement OpenAI Vision API for frame analysis
-    // This would send video frames to GPT-4 Vision for emotion detection
-    
-    // Mock implementation
-    const mockEmotions: EmotionData[] = []
-    const duration = 300 // 5 minutes
-    const numIntervals = Math.floor(duration / intervalSeconds)
-    
-    for (let i = 0; i < numIntervals; i++) {
-      mockEmotions.push({
-        timestamp: i * intervalSeconds,
-        emotions: {
-          joy: Math.random() * 0.9,
-          sadness: Math.random() * 0.4,
-          anger: Math.random() * 0.3,
-          fear: Math.random() * 0.2,
-          surprise: Math.random() * 0.6,
-          neutral: Math.random() * 0.5
-        },
-        confidence: 0.8 + Math.random() * 0.2
-      })
-    }
-    
-    return mockEmotions
-  }
-
-  private async analyzeWithGoogleVision(videoPath: string, intervalSeconds: number): Promise<EmotionData[]> {
-    // TODO: Implement Google Cloud Video Intelligence API
-    return []
-  }
-
-  private async analyzeWithAzureCognitive(videoPath: string, intervalSeconds: number): Promise<EmotionData[]> {
-    // TODO: Implement Azure Cognitive Services Video Analyzer
-    return []
-  }
-
-  private async transcribeWithWhisper(audioPath: string): Promise<string> {
-    // TODO: Implement OpenAI Whisper API
-    return "Mock transcript from OpenAI Whisper"
-  }
-
-  private async transcribeWithGoogleSpeech(audioPath: string): Promise<string> {
-    // TODO: Implement Google Speech-to-Text
-    return "Mock transcript from Google Speech-to-Text"
-  }
-
-  private async transcribeWithAzureSpeech(audioPath: string): Promise<string> {
-    // TODO: Implement Azure Speech Services
-    return "Mock transcript from Azure Speech Services"
-  }
-
-  private getEngagementReason(emotion: EmotionData): string {
-    const topEmotion = Object.entries(emotion.emotions)
-      .sort((a, b) => b[1] - a[1])[0][0]
-    
-    const reasons = {
-      joy: 'High positive emotion',
-      surprise: 'Unexpected moment',
-      anger: 'Intense reaction',
-      fear: 'Suspenseful moment',
-      sadness: 'Emotional peak',
-      neutral: 'Calm transition'
-    }
-    
-    return reasons[topEmotion as keyof typeof reasons] || 'Notable moment'
-  }
-
-  private calculateEngagementScore(emotion: EmotionData): number {
-    // Calculate engagement based on emotional intensity and confidence
-    const intensityWeights = {
-      joy: 1.2,
-      surprise: 1.1,
-      anger: 0.9,
-      fear: 0.8,
-      sadness: 0.7,
-      neutral: 0.3
-    }
-    
-    let score = 0
-    Object.entries(emotion.emotions).forEach(([emotionType, value]) => {
-      const weight = intensityWeights[emotionType as keyof typeof intensityWeights]
-      score += value * weight
+    const response = await this.openai.audio.transcriptions.create({
+      file: createReadStream(audioPath),
+      model: 'whisper-1',
+      response_format: 'verbose_json',
+      timestamp_granularities: ['segment'],
     })
-    
-    return Math.min(score * emotion.confidence, 1.0)
+
+    const segments: TranscriptSegment[] = (response as any).segments?.map((seg: any) => ({
+      start: seg.start,
+      end: seg.end,
+      text: seg.text.trim(),
+    })) || []
+
+    return {
+      text: response.text,
+      segments,
+    }
+  }
+
+  /**
+   * Use GPT-4 to analyze transcript and identify highlights with virality scores
+   */
+  async analyzeForHighlights(
+    transcript: string,
+    segments: TranscriptSegment[],
+    videoDuration: number
+  ): Promise<{
+    highlights: HighlightSegment[]
+    viralityScores: ViralityScore[]
+    emotions: EmotionData[]
+  }> {
+    const prompt = `You are an expert short-form video editor (like OpusClip). Analyze this video transcript and identify the best moments for viral short clips (15-60 seconds each).
+
+VIDEO DURATION: ${videoDuration} seconds
+
+TRANSCRIPT WITH TIMESTAMPS:
+${segments.map(s => `[${s.start.toFixed(1)}s - ${s.end.toFixed(1)}s] ${s.text}`).join('\n')}
+
+For each potential clip, evaluate:
+1. Hook strength: Does the opening grab attention in the first 3 seconds?
+2. Engagement: Would viewers watch to the end?
+3. Pacing: Is the content well-paced for short-form?
+4. Emotional arc: Does it have a clear emotional journey?
+5. Virality: Would people share this?
+
+Return a JSON object with this EXACT structure:
+{
+  "highlights": [
+    {
+      "startTime": <number>,
+      "endTime": <number>,
+      "description": "<1-2 sentence description>",
+      "hookLine": "<the opening line that hooks viewers>",
+      "suggestedCaption": "<social media caption with hashtags>",
+      "emotionPeaks": ["<top emotion>", "<second emotion>"],
+      "score": <0-1>,
+      "viralityScore": <0-1>
+    }
+  ],
+  "emotions": [
+    {
+      "timestamp": <number>,
+      "emotions": {
+        "joy": <0-1>, "sadness": <0-1>, "anger": <0-1>,
+        "fear": <0-1>, "surprise": <0-1>, "neutral": <0-1>
+      },
+      "confidence": <0-1>
+    }
+  ],
+  "viralityScores": [
+    {
+      "segmentStart": <number>,
+      "segmentEnd": <number>,
+      "hookStrength": <0-1>,
+      "engagementScore": <0-1>,
+      "pacing": <0-1>,
+      "emotionalArc": <0-1>,
+      "overall": <0-1>,
+      "reasoning": "<why this clip would/wouldn't go viral>"
+    }
+  ]
+}
+
+Identify 3-7 highlights. Rank by virality potential. Make the timestamps align with natural speech boundaries. RESPOND ONLY WITH THE JSON, no markdown.`
+
+    const completion = await this.openai.chat.completions.create({
+      model: 'gpt-4o',
+      messages: [{ role: 'user', content: prompt }],
+      temperature: 0.3,
+      max_tokens: 4000,
+    })
+
+    const content = completion.choices[0]?.message?.content || '{}'
+
+    try {
+      const parsed = JSON.parse(content)
+
+      const highlights: HighlightSegment[] = (parsed.highlights || []).map(
+        (h: any, i: number) => ({
+          id: `highlight_${i}`,
+          startTime: h.startTime,
+          endTime: h.endTime,
+          score: h.score || 0.5,
+          emotionPeaks: h.emotionPeaks || ['neutral'],
+          description: h.description,
+          viralityScore: h.viralityScore,
+          hookLine: h.hookLine,
+          suggestedCaption: h.suggestedCaption,
+        })
+      )
+
+      return {
+        highlights,
+        viralityScores: parsed.viralityScores || [],
+        emotions: parsed.emotions || [],
+      }
+    } catch (e) {
+      console.error('Failed to parse GPT response:', content)
+      throw new Error('AI analysis returned invalid JSON')
+    }
+  }
+
+  /**
+   * Generate a social-media-ready caption for a clip
+   */
+  async generateCaption(clipTranscript: string, platform: string): Promise<string> {
+    const completion = await this.openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          role: 'user',
+          content: `Write a short, engaging ${platform} caption for this video clip transcript. Include relevant hashtags. Keep it under 200 characters.\n\nTranscript: "${clipTranscript}"`,
+        },
+      ],
+      temperature: 0.7,
+      max_tokens: 200,
+    })
+
+    return completion.choices[0]?.message?.content || ''
   }
 }
 
-// Factory function to create AI analyzer based on environment
-export function createAIAnalyzer(): AIAnalyzer {
-  const provider = (process.env.AI_PROVIDER as 'openai' | 'google' | 'azure') || 'openai'
-  
-  const configs = {
-    openai: {
-      provider: 'openai' as const,
-      apiKey: process.env.OPENAI_API_KEY || '',
-      model: 'gpt-4-vision-preview'
-    },
-    google: {
-      provider: 'google' as const,
-      apiKey: process.env.GOOGLE_CLOUD_API_KEY || '',
-      model: 'video-intelligence'
-    },
-    azure: {
-      provider: 'azure' as const,
-      apiKey: process.env.AZURE_COGNITIVE_SERVICES_KEY || '',
-      model: 'video-analyzer'
-    }
-  }
-  
-  return new AIAnalyzer(configs[provider])
-}
+export const aiAnalyzer = new AIAnalyzer()
