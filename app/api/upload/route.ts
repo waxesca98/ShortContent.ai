@@ -31,7 +31,9 @@ export async function POST(request: NextRequest) {
     await mkdir(uploadsDir, { recursive: true })
 
     const timestamp = Date.now()
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_')
+    const safeName = file.name
+      .replace(/[^a-zA-Z0-9._-]/g, '_')  // strip unsafe chars
+      .replace(/\.{2,}/g, '_')             // collapse ".." path traversal sequences
     const filename = `${timestamp}_${safeName}`
     const filepath = join(uploadsDir, filename)
 

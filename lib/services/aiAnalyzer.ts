@@ -276,7 +276,7 @@ export class AIAnalyzer {
   // Generate analytical emotion data with realistic narrative arc patterns
   private generateAnalyticalEmotions(duration: number): EmotionData[] {
     const emotions: EmotionData[] = []
-    const intervals = Math.max(10, Math.floor(duration / 10))
+    const intervals = Math.max(1, Math.floor(duration / 10))
 
     for (let i = 0; i < intervals; i++) {
       const progress = i / intervals
