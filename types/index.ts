@@ -7,6 +7,8 @@ export interface VideoFile {
   file?: File
   duration?: number
   thumbnail?: string
+  width?: number
+  height?: number
 }
 
 export interface VideoAnalysis {
@@ -52,7 +54,9 @@ export interface GeneratedClip {
   endTime: number
   duration: number
   outputUrl?: string
+  filePath?: string
   status: 'generating' | 'ready' | 'failed'
+  platform?: string
   createdAt: Date
 }
 
@@ -63,6 +67,7 @@ export interface ProcessingJob {
   status: 'queued' | 'processing' | 'completed' | 'failed'
   progress: number
   message?: string
+  result?: any
   createdAt: Date
   completedAt?: Date
 }
