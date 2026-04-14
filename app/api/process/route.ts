@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { videoProcessor } from '@/lib/services/videoProcessor'
-import { VideoFile, ProcessingJob } from '@/types'
+import { VideoFile, ProcessingJob, VideoAnalysis } from '@/types'
+import { prisma } from '@/lib/db'
 
-const processingJobs = new Map<string, ProcessingJob>()
+// In-memory fallback when database is not available
+const processingJobs = new Map<string, ProcessingJob & { result?: VideoAnalysis }>()
 
 export async function POST(request: NextRequest) {
   try {
     const { videoId, videoFile } = await request.json()
-    
+
     if (!videoId || !videoFile) {
       return NextResponse.json(
         { error: 'Missing required fields: videoId and videoFile' },
@@ -15,18 +17,31 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Create processing job
     const jobId = `job_${Date.now()}`
-    const job: ProcessingJob = {
-      id: jobId,
-      videoId,
-      type: 'analysis',
-      status: 'queued',
-      progress: 0,
-      createdAt: new Date()
-    }
 
-    processingJobs.set(jobId, job)
+    // Try to create job in database
+    try {
+      await prisma.processingJob.create({
+        data: {
+          id: jobId,
+          videoId,
+          type: 'analysis',
+          status: 'queued',
+          progress: 0,
+        },
+      })
+    } catch {
+      // Fallback to in-memory
+      const job: ProcessingJob = {
+        id: jobId,
+        videoId,
+        type: 'analysis',
+        status: 'queued',
+        progress: 0,
+        createdAt: new Date(),
+      }
+      processingJobs.set(jobId, job)
+    }
 
     // Start processing asynchronously
     processVideoAsync(jobId, videoFile as VideoFile)
@@ -35,125 +50,176 @@ export async function POST(request: NextRequest) {
       success: true,
       jobId,
       message: 'Video processing started',
-      estimatedTime: '2-5 minutes'
     })
-
   } catch (error) {
     console.error('Processing error:', error)
-    return NextResponse.json(
-      { error: 'Failed to start processing' },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Failed to start processing' }, { status: 500 })
   }
 }
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url)
   const jobId = searchParams.get('jobId')
-  
+
   if (!jobId) {
-    return NextResponse.json(
-      { error: 'Missing jobId parameter' },
-      { status: 400 }
-    )
+    return NextResponse.json({ error: 'Missing jobId parameter' }, { status: 400 })
+  }
+
+  // Try database first
+  try {
+    const job = await prisma.processingJob.findUnique({ where: { id: jobId } })
+    if (job) {
+      return NextResponse.json({
+        job,
+        status: job.status,
+        progress: job.progress,
+        message: job.message,
+        result: job.result,
+      })
+    }
+  } catch {
+    // Fallback to in-memory
   }
 
   const job = processingJobs.get(jobId)
-  
   if (!job) {
-    return NextResponse.json(
-      { error: 'Job not found' },
-      { status: 404 }
-    )
+    return NextResponse.json({ error: 'Job not found' }, { status: 404 })
   }
 
   return NextResponse.json({
     job,
     status: job.status,
     progress: job.progress,
-    message: job.message
+    message: job.message,
+    result: job.result,
   })
+}
+
+async function updateJobProgress(
+  jobId: string,
+  progress: number,
+  message: string,
+  status?: string
+) {
+  try {
+    await prisma.processingJob.update({
+      where: { id: jobId },
+      data: {
+        progress,
+        message,
+        ...(status ? { status } : {}),
+      },
+    })
+  } catch {
+    // Fallback to in-memory
+    const job = processingJobs.get(jobId)
+    if (job) {
+      job.progress = progress
+      job.message = message
+      if (status) job.status = status as any
+      processingJobs.set(jobId, job)
+    }
+  }
 }
 
 async function processVideoAsync(jobId: string, videoFile: VideoFile) {
-  const job = processingJobs.get(jobId)
-  if (!job) return
-
   try {
-    // Update job status
-    job.status = 'processing'
-    job.progress = 10
-    job.message = 'Extracting video metadata...'
-    processingJobs.set(jobId, job)
+    await updateJobProgress(jobId, 5, 'Starting video analysis...', 'processing')
 
-    // Simulate processing steps with progress updates
-    await new Promise(resolve => setTimeout(resolve, 1000))
-    job.progress = 25
-    job.message = 'Generating transcript...'
-    processingJobs.set(jobId, job)
+    const analysis = await videoProcessor.processVideo(videoFile, (progress, message) => {
+      updateJobProgress(jobId, progress, message)
+    })
 
-    await new Promise(resolve => setTimeout(resolve, 2000))
-    job.progress = 50
-    job.message = 'Analyzing emotions and engagement...'
-    processingJobs.set(jobId, job)
+    // Save analysis to database
+    try {
+      await prisma.videoAnalysis.create({
+        data: {
+          videoId: videoFile.id,
+          emotions: analysis.emotions as any,
+          highlights: analysis.highlights as any,
+          transcript: analysis.transcript,
+          processingStatus: 'completed',
+        },
+      })
 
-    await new Promise(resolve => setTimeout(resolve, 2000))
-    job.progress = 75
-    job.message = 'Identifying highlight segments...'
-    processingJobs.set(jobId, job)
-
-    // Actual processing
-    const analysis = await videoProcessor.processVideo(videoFile)
-    
-    await new Promise(resolve => setTimeout(resolve, 1000))
-    job.progress = 100
-    job.status = 'completed'
-    job.message = 'Analysis complete!'
-    job.completedAt = new Date()
-    processingJobs.set(jobId, job)
-
-    // Store analysis result (in a real app, this would go to a database)
-    // For now, we'll add it to the job object
-    ;(job as any).result = analysis
-
+      await prisma.processingJob.update({
+        where: { id: jobId },
+        data: {
+          status: 'completed',
+          progress: 100,
+          message: 'Analysis complete!',
+          result: {
+            id: analysis.id,
+            videoId: analysis.videoId,
+            highlights: analysis.highlights,
+            transcript: analysis.transcript,
+            emotionCount: analysis.emotions.length,
+            processingStatus: 'completed',
+          } as any,
+          completedAt: new Date(),
+        },
+      })
+    } catch {
+      // Fallback to in-memory
+      const job = processingJobs.get(jobId)
+      if (job) {
+        job.status = 'completed'
+        job.progress = 100
+        job.message = 'Analysis complete!'
+        job.completedAt = new Date()
+        job.result = analysis
+        processingJobs.set(jobId, job)
+      }
+    }
   } catch (error) {
     console.error('Processing failed:', error)
-    job.status = 'failed'
-    job.message = error instanceof Error ? error.message : 'Processing failed'
-    processingJobs.set(jobId, job)
+    const errorMessage = error instanceof Error ? error.message : 'Processing failed'
+
+    try {
+      await prisma.processingJob.update({
+        where: { id: jobId },
+        data: { status: 'failed', message: errorMessage },
+      })
+    } catch {
+      const job = processingJobs.get(jobId)
+      if (job) {
+        job.status = 'failed'
+        job.message = errorMessage
+        processingJobs.set(jobId, job)
+      }
+    }
   }
 }
 
-// Endpoint to get processing results
+// GET results endpoint
 export async function PUT(request: NextRequest) {
   const { jobId } = await request.json()
-  
+
   if (!jobId) {
-    return NextResponse.json(
-      { error: 'Missing jobId' },
-      { status: 400 }
-    )
+    return NextResponse.json({ error: 'Missing jobId' }, { status: 400 })
+  }
+
+  // Try database first
+  try {
+    const job = await prisma.processingJob.findUnique({ where: { id: jobId } })
+    if (job) {
+      if (job.status !== 'completed') {
+        return NextResponse.json({ error: 'Job not completed yet' }, { status: 400 })
+      }
+      return NextResponse.json({ success: true, analysis: job.result, job })
+    }
+  } catch {
+    // Fallback
   }
 
   const job = processingJobs.get(jobId)
-  
   if (!job) {
-    return NextResponse.json(
-      { error: 'Job not found' },
-      { status: 404 }
-    )
+    return NextResponse.json({ error: 'Job not found' }, { status: 404 })
   }
 
   if (job.status !== 'completed') {
-    return NextResponse.json(
-      { error: 'Job not completed yet' },
-      { status: 400 }
-    )
+    return NextResponse.json({ error: 'Job not completed yet' }, { status: 400 })
   }
 
-  return NextResponse.json({
-    success: true,
-    analysis: (job as any).result,
-    job
-  })
+  return NextResponse.json({ success: true, analysis: job.result, job })
 }

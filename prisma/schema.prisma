@@ -1,0 +1,71 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Video {
+  id        String   @id @default(cuid())
+  name      String
+  size      Int
+  type      String
+  url       String?
+  filePath  String
+  duration  Float?
+  width     Int?
+  height    Int?
+  fps       Float?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  analyses VideoAnalysis[]
+  clips    GeneratedClip[]
+  jobs     ProcessingJob[]
+}
+
+model VideoAnalysis {
+  id               String   @id @default(cuid())
+  videoId          String
+  video            Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  emotions         Json     // EmotionData[]
+  highlights       Json     // HighlightSegment[]
+  transcript       String?  @db.Text
+  processingStatus String   @default("pending") // pending, processing, completed, failed
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model GeneratedClip {
+  id          String   @id @default(cuid())
+  videoId     String
+  video       Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  segmentId   String
+  title       String
+  description String?
+  startTime   Float
+  endTime     Float
+  duration    Float
+  filePath    String?
+  outputUrl   String?
+  status      String   @default("generating") // generating, ready, failed
+  platform    String?  // tiktok, instagram, youtube
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model ProcessingJob {
+  id          String    @id @default(cuid())
+  videoId     String
+  video       Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  type        String    // analysis, clip_generation, export
+  status      String    @default("queued") // queued, processing, completed, failed
+  progress    Int       @default(0)
+  message     String?
+  result      Json?
+  createdAt   DateTime  @default(now())
+  completedAt DateTime?
+  updatedAt   DateTime  @updatedAt
+}
